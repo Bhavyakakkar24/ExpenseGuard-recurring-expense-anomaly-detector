@@ -797,6 +797,164 @@ function initializeMobileNav() {
 // PASSWORD VALIDATION & TOGGLE HELPERS
 // ============================================================
 
+const PBKDF2_ITERATIONS = 100000;
+const ADMIN_PASSCODE_KEY = "expenseGuardAdminPasscode";
+
+function bytesToHex(bytes) {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function hexToBytes(hex) {
+  const clean = String(hex || "").trim();
+  const bytes = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = parseInt(clean.substr(i * 2, 2), 16);
+  }
+  return bytes;
+}
+
+function constantTimeEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) {
+    return false;
+  }
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function generateRandomSaltHex(byteLength = 16) {
+  if (!window.crypto || typeof window.crypto.getRandomValues !== "function") {
+    throw new Error("Secure random generator is unavailable in this browser.");
+  }
+  const salt = new Uint8Array(byteLength);
+  window.crypto.getRandomValues(salt);
+  return bytesToHex(salt);
+}
+
+async function derivePbkdf2HashHex(password, saltHex, iterations = PBKDF2_ITERATIONS) {
+  if (!window.crypto || !window.crypto.subtle) {
+    throw new Error(
+      "Web Crypto API is unavailable. Please run ExpenseGuard over HTTPS or localhost."
+    );
+  }
+  const encoder = new TextEncoder();
+  const keyMaterial = await window.crypto.subtle.importKey(
+    "raw",
+    encoder.encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
+  );
+  const derivedBits = await window.crypto.subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      salt: hexToBytes(saltHex),
+      iterations: iterations,
+      hash: "SHA-256",
+    },
+    keyMaterial,
+    256
+  );
+  return bytesToHex(new Uint8Array(derivedBits));
+}
+
+async function hashPasswordWithPbkdf2(password) {
+  const passwordSalt = generateRandomSaltHex(16);
+  const passwordHash = await derivePbkdf2HashHex(password, passwordSalt, PBKDF2_ITERATIONS);
+  return {
+    passwordHash,
+    passwordSalt,
+    passwordAlgorithm: "PBKDF2-SHA256",
+    passwordIterations: PBKDF2_ITERATIONS,
+  };
+}
+
+async function verifyPasswordWithPbkdf2(
+  password,
+  saltHex,
+  expectedHashHex,
+  iterations = PBKDF2_ITERATIONS
+) {
+  if (!password || !saltHex || !expectedHashHex) return false;
+  const derivedHex = await derivePbkdf2HashHex(password, saltHex, iterations);
+  return constantTimeEqual(derivedHex, expectedHashHex);
+}
+
+function sanitizeUserForSession(user) {
+  if (!user || typeof user !== "object") return null;
+  const sanitized = {
+    name: user.name || "",
+    email: user.email || "",
+  };
+  if (user.uid) sanitized.uid = user.uid;
+  if (user.photoURL) sanitized.photoURL = user.photoURL;
+  if (user.createdAt) sanitized.createdAt = user.createdAt;
+  return sanitized;
+}
+
+async function requestAdminAccess() {
+  if (sessionStorage.getItem("expenseGuardAdminAuth") === "true") {
+    return true;
+  }
+
+  let storedRecord = null;
+  try {
+    const raw = localStorage.getItem(ADMIN_PASSCODE_KEY);
+    if (raw) storedRecord = JSON.parse(raw);
+  } catch (e) {
+    storedRecord = null;
+  }
+
+  if (storedRecord && storedRecord.passwordHash && storedRecord.passwordSalt) {
+    const entered = prompt("Enter Admin Passcode:");
+    if (entered === null) return false;
+    try {
+      const ok = await verifyPasswordWithPbkdf2(
+        entered.trim(),
+        storedRecord.passwordSalt,
+        storedRecord.passwordHash,
+        storedRecord.passwordIterations || PBKDF2_ITERATIONS
+      );
+      if (ok) {
+        sessionStorage.setItem("expenseGuardAdminAuth", "true");
+        return true;
+      }
+    } catch (err) {
+      alert(err.message || "Unable to verify admin passcode.");
+      return false;
+    }
+    alert("Access Denied.");
+    return false;
+  }
+
+  const created = prompt(
+    "No local Admin Passcode is set yet. Create an Admin Passcode (minimum 8 characters):"
+  );
+  if (created === null) return false;
+  const trimmed = created.trim();
+  if (trimmed.length < 8) {
+    alert("Admin Passcode must be at least 8 characters.");
+    return false;
+  }
+
+  try {
+    const hashed = await hashPasswordWithPbkdf2(trimmed);
+    localStorage.setItem(ADMIN_PASSCODE_KEY, JSON.stringify(hashed));
+    sessionStorage.setItem("expenseGuardAdminAuth", "true");
+    return true;
+  } catch (err) {
+    alert(err.message || "Unable to store admin passcode securely.");
+    return false;
+  }
+}
+
+window.sanitizeUserForSession = sanitizeUserForSession;
+window.hashPasswordWithPbkdf2 = hashPasswordWithPbkdf2;
+window.verifyPasswordWithPbkdf2 = verifyPasswordWithPbkdf2;
+window.requestAdminAccess = requestAdminAccess;
+
 function validateStrictPassword(password) {
   const missing = [];
 
@@ -877,7 +1035,7 @@ function initializeSignup() {
     return; 
   } 
  
-  signupForm.addEventListener("submit", function (event) { 
+  signupForm.addEventListener("submit", async function (event) {
     event.preventDefault(); 
  
     const name = document.getElementById("signupName").value.trim(); 
@@ -959,13 +1117,23 @@ function initializeSignup() {
     // CREATE NEW USER 
     // ------------------------------------------------ 
  
-    const newUser = { 
-      name: name, 
- 
-      email: email, 
- 
-      password: password, 
+    // ------------------------------------------------
+    // CREATE NEW USER (PBKDF2 PASSWORD HASHING)
+    // ------------------------------------------------
+    let passwordCredentials;
+    try {
+      passwordCredentials = await hashPasswordWithPbkdf2(password);
+    } catch (cryptoErr) {
+      message.textContent =
+        cryptoErr.message || "Unable to secure password in this browser context.";
+      message.className = "auth-message error";
+      return;
+    }
 
+    const newUser = {
+      name: name,
+      email: email,
+      ...passwordCredentials,
       createdAt: new Date().toISOString().slice(0, 10),
     }; 
  
@@ -1049,7 +1217,7 @@ function initializeSignin() {
     return; 
   } 
  
-  signinForm.addEventListener("submit", function (event) { 
+  signinForm.addEventListener("submit", async function (event) {
     event.preventDefault(); 
  
     const email = document 
@@ -1064,19 +1232,48 @@ function initializeSignin() {
     const users = getUsers(); 
  
     // ------------------------------------------------ 
-    // FIND USER 
+    // FIND & VERIFY USER (PBKDF2 + LEGACY MIGRATION)
     // ------------------------------------------------ 
  
-    const user = users.find( 
-      (savedUser) => 
-        savedUser.email === email && savedUser.password === password, 
-    ); 
+    const userIndex = users.findIndex((savedUser) => savedUser.email === email);
+    const user = userIndex >= 0 ? users[userIndex] : null;
+    let passwordValid = false;
+
+    if (user) {
+      if (user.passwordHash && user.passwordSalt) {
+        try {
+          passwordValid = await verifyPasswordWithPbkdf2(
+            password,
+            user.passwordSalt,
+            user.passwordHash,
+            user.passwordIterations || PBKDF2_ITERATIONS
+          );
+        } catch (cryptoErr) {
+          message.textContent =
+            cryptoErr.message || "Unable to verify password in this browser context.";
+          message.className = "auth-message error";
+          return;
+        }
+      } else if (typeof user.password === "string") {
+        // Migrate legacy plaintext localStorage record to PBKDF2 on successful sign-in
+        if (user.password === password) {
+          passwordValid = true;
+          try {
+            const migratedCreds = await hashPasswordWithPbkdf2(password);
+            const upgradedUser = { ...user, ...migratedCreds };
+            delete upgradedUser.password;
+            users[userIndex] = upgradedUser;
+            saveUsers(users);
+          } catch (e) {}
+        }
+      }
+    }
  
     // ------------------------------------------------ 
     // LOGIN FAILED 
     // ------------------------------------------------ 
  
-    if (!user) { 
+    if (!user || !passwordValid) {
       message.textContent = "Invalid email or password."; 
  
       message.className = "auth-message error"; 
@@ -1085,12 +1282,15 @@ function initializeSignin() {
     } 
  
     // ------------------------------------------------ 
-    // LOGIN SUCCESS 
+    // LOGIN SUCCESS (NEVER STORE PASSWORD IN SESSION)
     // ------------------------------------------------ 
  
     localStorage.setItem(LOGIN_KEY, "true"); 
  
-    localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(user)); 
+    localStorage.setItem(
+      CURRENT_USER_KEY,
+      JSON.stringify(sanitizeUserForSession(users[userIndex]))
+    );
  
     message.textContent = "Login successful! Opening your dashboard..."; 
  
@@ -2029,7 +2229,7 @@ window.toast = toast;
 let currentDashboardTransactionId = null;
 
 async function deleteTransaction(transactionId) {
-  if (transactionId == null) {
+  if (transactionId == null || String(transactionId).trim() === "") {
     return;
   }
 
@@ -2044,29 +2244,55 @@ async function deleteTransaction(transactionId) {
     }
   }
 
+  if (window.ExpenseGuardAuth && typeof window.ExpenseGuardAuth.waitForAuth === "function") {
+    try {
+      await window.ExpenseGuardAuth.waitForAuth();
+    } catch (e) {}
+  }
+
+  const isAuthUser = Boolean(
+    window.ExpenseGuardAuth &&
+    typeof window.ExpenseGuardAuth.getCurrentUser === "function" &&
+    window.ExpenseGuardAuth.getCurrentUser()
+  );
+
   if (window.ExpenseGuardAPI && typeof window.ExpenseGuardAPI.deleteTransaction === "function") {
     try {
-      await window.ExpenseGuardAPI.deleteTransaction(transactionId);
+      const res = await window.ExpenseGuardAPI.deleteTransaction(transactionId);
+      if (res && res.success === false) {
+        throw new Error(res.error || "Failed to delete transaction from database.");
+      }
     } catch (apiErr) {
-      console.warn("API deleteTransaction error:", apiErr.message);
+      console.error("API deleteTransaction error:", apiErr.message);
+      if (isAuthUser) {
+        alert("Could not delete transaction from database: " + (apiErr.message || "Network or authorization error."));
+        return;
+      }
     }
+  } else if (isAuthUser) {
+    alert("API client unavailable. Transaction was not deleted from database.");
+    return;
   }
 
-  appTransactionsCache = appTransactionsCache.filter(function (transaction) {
-    return String(transaction.id) !== String(transactionId) && String(transaction._id) !== String(transactionId);
-  });
+  if (isAuthUser) {
+    await fetchTransactions(true);
+  } else {
+    appTransactionsCache = appTransactionsCache.filter(function (transaction) {
+      return String(transaction.id || transaction._id) !== String(transactionId);
+    });
 
-  const stored = localStorage.getItem(STORAGE_KEY);
-  let transactions = [];
-  try {
-    transactions = stored ? JSON.parse(stored) : [];
-  } catch (error) {
-    transactions = [];
+    const stored = localStorage.getItem(STORAGE_KEY);
+    let transactions = [];
+    try {
+      transactions = stored ? JSON.parse(stored) : [];
+    } catch (error) {
+      transactions = [];
+    }
+    const updatedTransactions = transactions.filter(function (transaction) {
+      return String(transaction.id || transaction._id) !== String(transactionId);
+    });
+    saveTransactions(updatedTransactions);
   }
-  const updatedTransactions = transactions.filter(function (transaction) {
-    return String(transaction.id) !== String(transactionId);
-  });
-  saveTransactions(updatedTransactions);
 
   closeTransactionModal();
 
@@ -2077,7 +2303,7 @@ async function deleteTransaction(transactionId) {
   }
 
   if (typeof renderTransactions === "function") {
-    renderTransactions();
+    await renderTransactions();
   }
 
   // If on dashboard

@@ -1,4 +1,5 @@
 const admin = require("firebase-admin");
+const mongoose = require("mongoose");
 const fs = require("fs");
 const path = require("path");
 
@@ -46,7 +47,9 @@ function initializeFirebaseAdmin() {
     if (
       process.env.FIREBASE_PROJECT_ID &&
       process.env.FIREBASE_CLIENT_EMAIL &&
-      process.env.FIREBASE_PRIVATE_KEY
+      process.env.FIREBASE_PRIVATE_KEY &&
+      !process.env.FIREBASE_PROJECT_ID.includes("your-firebase") &&
+      !process.env.FIREBASE_PRIVATE_KEY.includes("YOUR_FIREBASE_PRIVATE_KEY")
     ) {
       admin.initializeApp({
         credential: admin.credential.cert({
@@ -84,6 +87,100 @@ function initializeFirebaseAdmin() {
 initializeFirebaseAdmin();
 
 /**
+ * Determine whether mock test-token authentication is permitted.
+ * Never permitted in production, never permitted without explicit test opt-in,
+ * and never permitted when pointing at a cloud MongoDB Atlas cluster.
+ */
+function isTestAuthBypassEnabled() {
+  if (process.env.NODE_ENV !== "test") return false;
+  if (process.env.ALLOW_TEST_AUTH_BYPASS !== "true") return false;
+
+  // Never allow test bypass if connected to a cloud MongoDB Atlas cluster
+  const activeHost = (mongoose.connection?.host || "").toLowerCase();
+  if (activeHost.endsWith(".mongodb.net")) return false;
+
+  // If no DB connection is active yet, reject if a real (non-placeholder) Atlas URI is configured
+  const mongoUri = process.env.MONGODB_URI || "";
+  if (
+    mongoose.connection?.readyState !== 1 &&
+    mongoUri.startsWith("mongodb+srv://") &&
+    !mongoUri.includes("<YOUR_DB_USER>") &&
+    !mongoUri.includes("<YOUR_CLUSTER>")
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+/**
+ * Verify a raw Firebase ID token (or authorized test token in isolated test mode).
+ * Shared by standard HTTP middleware and the SSE stream endpoint.
+ */
+async function verifyRawToken(token) {
+  const trimmed = typeof token === "string" ? token.trim() : "";
+
+  if (!trimmed) {
+    const err = new Error("Authentication required. Bearer token is empty.");
+    err.status = 401;
+    err.code = "auth/empty-token";
+    throw err;
+  }
+
+  if (trimmed.startsWith("test-token-")) {
+    if (!isTestAuthBypassEnabled()) {
+      const err = new Error("Test authentication tokens are disabled outside isolated test runs.");
+      err.status = 401;
+      err.code = "auth/test-token-disabled";
+      throw err;
+    }
+
+    const uid = trimmed.slice("test-token-".length).trim();
+    if (!uid) {
+      const err = new Error("Invalid test token UID.");
+      err.status = 401;
+      err.code = "auth/invalid-test-token";
+      throw err;
+    }
+
+    return {
+      uid,
+      email: `${uid}@example.com`,
+      name: `Test User ${uid}`,
+      picture: "",
+    };
+  }
+
+  if (!firebaseInitialized) {
+    const initializedNow = initializeFirebaseAdmin();
+    if (!initializedNow) {
+      const err = new Error(
+        "Firebase Admin SDK is not configured on the server. Please configure credentials in .env."
+      );
+      err.status = 401;
+      err.code = "auth/not-configured";
+      throw err;
+    }
+  }
+
+  try {
+    const decodedToken = await admin.auth().verifyIdToken(trimmed);
+    return {
+      uid: decodedToken.uid,
+      email: decodedToken.email || "",
+      name: decodedToken.name || decodedToken.display_name || "",
+      picture: decodedToken.picture || "",
+    };
+  } catch (error) {
+    console.error("Token verification failed:", error.code || error.message);
+    const err = new Error("Invalid or expired authentication token. Please sign in again.");
+    err.status = 401;
+    err.code = error.code || "auth/invalid-token";
+    throw err;
+  }
+}
+
+/**
  * Express middleware to verify Firebase ID tokens
  */
 async function verifyFirebaseToken(req, res, next) {
@@ -96,60 +193,24 @@ async function verifyFirebaseToken(req, res, next) {
     });
   }
 
-  const token = authHeader.split("Bearer ")[1].trim();
-
-  if (!token) {
-    return res.status(401).json({
-      success: false,
-      error: "Authentication required. Bearer token is empty.",
-    });
-  }
-
-  // Support for automated test suite running with NODE_ENV='test'
-  if (process.env.NODE_ENV === "test") {
-    if (token.startsWith("test-token-")) {
-      const uid = token.replace("test-token-", "");
-      req.user = {
-        uid: uid,
-        email: `${uid}@example.com`,
-        name: `Test User ${uid}`,
-      };
-      return next();
-    }
-  }
-
-  if (!firebaseInitialized) {
-    const initializedNow = initializeFirebaseAdmin();
-    if (!initializedNow) {
-      return res.status(401).json({
-        success: false,
-        error:
-          "Firebase Admin SDK is not configured on the server. Please configure credentials in .env.",
-      });
-    }
-  }
+  const token = authHeader.slice("Bearer ".length).trim();
 
   try {
-    const decodedToken = await admin.auth().verifyIdToken(token);
-    req.user = {
-      uid: decodedToken.uid,
-      email: decodedToken.email || "",
-      name: decodedToken.name || decodedToken.display_name || "",
-      picture: decodedToken.picture || "",
-    };
-    next();
+    req.user = await verifyRawToken(token);
+    return next();
   } catch (error) {
-    console.error("Token verification failed:", error.code || error.message);
-    return res.status(401).json({
+    return res.status(error.status || 401).json({
       success: false,
-      error: "Invalid or expired authentication token. Please sign in again.",
-      code: error.code || "auth/invalid-token",
+      error: error.message || "Invalid or expired authentication token.",
+      ...(error.code ? { code: error.code } : {}),
     });
   }
 }
 
 module.exports = {
   verifyFirebaseToken,
+  verifyRawToken,
   initializeFirebaseAdmin,
   isFirebaseInitialized: () => firebaseInitialized,
+  isTestAuthBypassEnabled,
 };

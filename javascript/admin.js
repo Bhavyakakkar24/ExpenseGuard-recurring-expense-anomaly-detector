@@ -20,8 +20,9 @@ const FAKE_DEMO_USERS = [
   { id: "demo_u15", name: "Varun Kapoor", email: "varun.kapoor@syncflow.in", createdAt: "2023-11-15", isDemo: true }
 ];
 
-document.addEventListener("DOMContentLoaded", function () {
-  checkAdminSession();
+document.addEventListener("DOMContentLoaded", async function () {
+  const authorized = await checkAdminSession();
+  if (!authorized) return;
   initializeThemeToggle();
   initializeLogout();
   refreshDashboard();
@@ -33,17 +34,21 @@ document.addEventListener("DOMContentLoaded", function () {
 // ADMIN SESSION AUTHENTICATION
 // ============================================================
 
-function checkAdminSession() {
+async function checkAdminSession() {
   const isAuth = sessionStorage.getItem("expenseGuardAdminAuth");
-  if (isAuth !== "true") {
-    const password = prompt("Enter Admin Password:");
-    if (password && password.trim() === "admin123") {
-      sessionStorage.setItem("expenseGuardAdminAuth", "true");
-    } else {
-      alert("Access Denied.");
-      window.location.href = "signin.html";
-    }
+  if (isAuth === "true") {
+    return true;
   }
+
+  if (typeof window.requestAdminAccess === "function") {
+    const granted = await window.requestAdminAccess();
+    if (granted) return true;
+  } else {
+    alert("Access Denied.");
+  }
+
+  window.location.href = "signin.html";
+  return false;
 }
 
 // ============================================================

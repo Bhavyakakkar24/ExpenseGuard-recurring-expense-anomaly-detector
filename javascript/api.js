@@ -41,6 +41,7 @@
     const headers = await getAuthHeaders();
 
     const config = {
+      cache: "no-store",
       ...options,
       headers: {
         ...headers,
@@ -177,7 +178,8 @@
      * Update an owned transaction
      */
     async updateTransaction(id, updates) {
-      const result = await request(`/api/transactions/${id}`, {
+      if (!id) throw new Error("Transaction ID is required for update");
+      const result = await request(`/api/transactions/${encodeURIComponent(id)}`, {
         method: "PUT",
         body: JSON.stringify(updates),
       });
@@ -188,7 +190,8 @@
      * Delete an owned transaction
      */
     async deleteTransaction(id) {
-      return await request(`/api/transactions/${id}`, {
+      if (!id) throw new Error("Transaction ID is required for deletion");
+      return await request(`/api/transactions/${encodeURIComponent(id)}`, {
         method: "DELETE",
       });
     },

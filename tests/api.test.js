@@ -5,6 +5,7 @@
 // ============================================================
 
 process.env.NODE_ENV = "test";
+process.env.ALLOW_TEST_AUTH_BYPASS = "true";
 process.env.PORT = "5001";
 
 const { test, describe, before, after, beforeEach } = require("node:test");
@@ -14,6 +15,8 @@ const mongoose = require("mongoose");
 
 const app = require("../server/server");
 const Transaction = require("../server/models/Transaction");
+const Category = require("../server/models/Category");
+const Anomaly = require("../server/models/Anomaly");
 
 const TEST_DB_URI =
   process.env.TEST_MONGODB_URI || "mongodb://127.0.0.1:27017/expenseguard_ce2_test";
@@ -31,12 +34,20 @@ describe("ExpenseGuard CE-2 API Test Suite", () => {
         serverSelectionTimeoutMS: 5000,
       });
     }
+    await Category.init();
+    await Anomaly.init();
   });
 
   after(async () => {
     // Clean up test database and close connection
     if (mongoose.connection.readyState === 1) {
       await Transaction.deleteMany({
+        firebaseUid: { $in: ["user_alice_123", "user_bob_456"] },
+      });
+      await Category.deleteMany({
+        firebaseUid: { $in: ["user_alice_123", "user_bob_456"] },
+      });
+      await Anomaly.deleteMany({
         firebaseUid: { $in: ["user_alice_123", "user_bob_456"] },
       });
       await mongoose.connection.close();
@@ -47,6 +58,12 @@ describe("ExpenseGuard CE-2 API Test Suite", () => {
     // Clear transactions for the test users before each test
     if (mongoose.connection.readyState === 1) {
       await Transaction.deleteMany({
+        firebaseUid: { $in: ["user_alice_123", "user_bob_456"] },
+      });
+      await Category.deleteMany({
+        firebaseUid: { $in: ["user_alice_123", "user_bob_456"] },
+      });
+      await Anomaly.deleteMany({
         firebaseUid: { $in: ["user_alice_123", "user_bob_456"] },
       });
     }
@@ -402,6 +419,36 @@ describe("ExpenseGuard CE-2 API Test Suite", () => {
       assert.equal(checkTx, null);
     });
 
+    test("should remove linked anomaly records when deleting an owned transaction", async () => {
+      const created = await Transaction.create({
+        firebaseUid: "user_alice_123",
+        date: "2026-10-20",
+        category: "Shopping",
+        description: "Spike Purchase",
+        amount: 25000,
+      });
+
+      await Anomaly.create({
+        firebaseUid: "user_alice_123",
+        transactionId: created._id,
+        description: "Spike Purchase",
+        amount: 25000,
+        category: "Shopping",
+        date: "2026-10-20",
+        severity: "high",
+        status: "new",
+      });
+
+      const res = await request(app)
+        .delete(`/api/transactions/${created._id}`)
+        .set("Authorization", USER_ALICE_TOKEN);
+
+      assert.equal(res.status, 200);
+      assert.equal(res.body.success, true);
+      assert.equal(await Transaction.findById(created._id), null);
+      assert.equal(await Anomaly.countDocuments({ firebaseUid: "user_alice_123", transactionId: created._id }), 0);
+    });
+
     test("should return 404 when deleting already deleted or non-existent record", async () => {
       const randomId = new mongoose.Types.ObjectId();
       const res = await request(app)
@@ -555,6 +602,240 @@ describe("ExpenseGuard CE-2 API Test Suite", () => {
 
       assert.equal(bobRes.status, 200);
       assert.equal(bobRes.body.count, 0);
+    });
+  });
+
+  // ============================================================
+  // 10. AUTOMATIC CATEGORY & ANOMALY PERSISTENCE ON MUTATIONS
+  // ============================================================
+  describe("Automatic Category & Anomaly Auto-Sync", () => {
+    test("POST /api/transactions auto-creates missing category without duplicates and preserves metadata", async () => {
+      // Pre-create Food with custom user metadata
+      await Category.create({
+        firebaseUid: "user_alice_123",
+        name: "Food",
+        icon: "🍕",
+        color: "#112233",
+        description: "Custom Food Note",
+        monthlyLimit: 7500,
+      });
+
+      // Create Food transaction (should preserve existing custom Food metadata)
+      const res1 = await request(app)
+        .post("/api/transactions")
+        .set("Authorization", USER_ALICE_TOKEN)
+        .send({
+          date: "2026-10-01",
+          category: "Food",
+          description: "Lunch 1",
+          amount: 250,
+        });
+      assert.equal(res1.status, 201);
+
+      // Create Shopping transaction (should auto-create Shopping with default metadata)
+      const res2 = await request(app)
+        .post("/api/transactions")
+        .set("Authorization", USER_ALICE_TOKEN)
+        .send({
+          date: "2026-10-02",
+          category: "Shopping",
+          description: "Jacket",
+          amount: 1200,
+        });
+      assert.equal(res2.status, 201);
+
+      // Repeat Shopping transaction (must not duplicate)
+      const res3 = await request(app)
+        .post("/api/transactions")
+        .set("Authorization", USER_ALICE_TOKEN)
+        .send({
+          date: "2026-10-03",
+          category: "Shopping",
+          description: "Socks",
+          amount: 300,
+        });
+      assert.equal(res3.status, 201);
+
+      const aliceCats = await Category.find({ firebaseUid: "user_alice_123" });
+      assert.equal(aliceCats.length, 2);
+
+      const foodCat = aliceCats.find((c) => c.name === "Food");
+      assert.equal(foodCat.icon, "🍕");
+      assert.equal(foodCat.color, "#112233");
+      assert.equal(foodCat.description, "Custom Food Note");
+      assert.equal(foodCat.monthlyLimit, 7500);
+
+      const shopCat = aliceCats.find((c) => c.name === "Shopping");
+      assert.ok(shopCat);
+      assert.equal(shopCat.icon, "🛍️");
+    });
+
+    test("POST /api/transactions automatically persists detected anomalies with correct links", async () => {
+      await request(app)
+        .post("/api/transactions")
+        .set("Authorization", USER_ALICE_TOKEN)
+        .send({
+          date: "2026-10-01",
+          category: "Food",
+          description: "Lunch A",
+          amount: 200,
+        });
+
+      await request(app)
+        .post("/api/transactions")
+        .set("Authorization", USER_ALICE_TOKEN)
+        .send({
+          date: "2026-10-02",
+          category: "Food",
+          description: "Lunch B",
+          amount: 220,
+        });
+
+      const spikeRes = await request(app)
+        .post("/api/transactions")
+        .set("Authorization", USER_ALICE_TOKEN)
+        .send({
+          date: "2026-10-03",
+          category: "Food",
+          description: "Catering Spike",
+          amount: 5000,
+        });
+
+      assert.equal(spikeRes.status, 201);
+      const savedAnomalies = await Anomaly.find({ firebaseUid: "user_alice_123" });
+      assert.equal(savedAnomalies.length, 1);
+      assert.equal(String(savedAnomalies[0].transactionId), spikeRes.body.data.id);
+      assert.equal(savedAnomalies[0].firebaseUid, "user_alice_123");
+      assert.equal(savedAnomalies[0].status, "new");
+    });
+
+    test("PUT /api/transactions/:id syncs new category, persists/cleans anomalies, and preserves reviewed/dismissed status", async () => {
+      const tx1 = await request(app)
+        .post("/api/transactions")
+        .set("Authorization", USER_ALICE_TOKEN)
+        .send({
+          date: "2026-10-01",
+          category: "Food",
+          description: "Baseline 1",
+          amount: 200,
+        });
+      await request(app)
+        .post("/api/transactions")
+        .set("Authorization", USER_ALICE_TOKEN)
+        .send({
+          date: "2026-10-02",
+          category: "Food",
+          description: "Baseline 2",
+          amount: 220,
+        });
+      const txSpike = await request(app)
+        .post("/api/transactions")
+        .set("Authorization", USER_ALICE_TOKEN)
+        .send({
+          date: "2026-10-03",
+          category: "Food",
+          description: "Reviewed Spike",
+          amount: 4000,
+        });
+
+      // Mark spike anomaly as 'reviewed'
+      await Anomaly.findOneAndUpdate(
+        { firebaseUid: "user_alice_123", transactionId: txSpike.body.data.id },
+        { $set: { status: "reviewed" } }
+      );
+
+      // Update tx1 into an anomalous amount and a new category (Transport)
+      const putRes = await request(app)
+        .put(`/api/transactions/${tx1.body.data.id}`)
+        .set("Authorization", USER_ALICE_TOKEN)
+        .send({
+          category: "Transport",
+          amount: 6000,
+        });
+      assert.equal(putRes.status, 200);
+
+      // Transport category should now exist in categories collection without duplicates
+      const transportCount = await Category.countDocuments({
+        firebaseUid: "user_alice_123",
+        name: "Transport",
+      });
+      assert.equal(transportCount, 1);
+
+      // Reviewed anomaly must still have status 'reviewed'
+      const reviewedAnom = await Anomaly.findOne({
+        firebaseUid: "user_alice_123",
+        transactionId: txSpike.body.data.id,
+      });
+      assert.ok(reviewedAnom);
+      assert.equal(reviewedAnom.status, "reviewed");
+
+      // PUT updating tx1 to 6000 must also have auto-persisted tx1's anomaly as 'new'
+      const tx1Anom = await Anomaly.findOne({
+        firebaseUid: "user_alice_123",
+        transactionId: tx1.body.data.id,
+      });
+      assert.ok(tx1Anom);
+      assert.equal(tx1Anom.status, "new");
+
+      // Lower tx1 back to normal amount -> stale 'new' anomaly on tx1 must be cleaned up
+      const putNormal = await request(app)
+        .put(`/api/transactions/${tx1.body.data.id}`)
+        .set("Authorization", USER_ALICE_TOKEN)
+        .send({
+          category: "Food",
+          amount: 210,
+        });
+      assert.equal(putNormal.status, 200);
+      assert.equal(
+        await Anomaly.countDocuments({
+          firebaseUid: "user_alice_123",
+          transactionId: tx1.body.data.id,
+        }),
+        0
+      );
+
+      // Mark txSpike as 'dismissed' and update tx1 again -> 'dismissed' status must be preserved
+      await Anomaly.findOneAndUpdate(
+        { firebaseUid: "user_alice_123", transactionId: txSpike.body.data.id },
+        { $set: { status: "dismissed" } }
+      );
+      const putTrigger = await request(app)
+        .put(`/api/transactions/${tx1.body.data.id}`)
+        .set("Authorization", USER_ALICE_TOKEN)
+        .send({ amount: 215 });
+      assert.equal(putTrigger.status, 200);
+
+      const dismissedAfter = await Anomaly.findOne({
+        firebaseUid: "user_alice_123",
+        transactionId: txSpike.body.data.id,
+      });
+      assert.ok(dismissedAfter);
+      assert.equal(dismissedAfter.status, "dismissed");
+    });
+
+    test("POST /api/transactions/batch auto-creates distinct categories and persists anomalies", async () => {
+      const batchPayload = [
+        { date: "2026-10-01", category: "Groceries", description: "Milk", amount: 150 },
+        { date: "2026-10-02", category: "Groceries", description: "Bread", amount: 160 },
+        { date: "2026-10-03", category: "Groceries", description: "Bulk Feast", amount: 4500 },
+        { date: "2026-10-04", category: "Utilities", description: "Water", amount: 300 },
+      ];
+
+      const res = await request(app)
+        .post("/api/transactions/batch")
+        .set("Authorization", USER_ALICE_TOKEN)
+        .send(batchPayload);
+
+      assert.equal(res.status, 201);
+      assert.equal(res.body.count, 4);
+
+      const cats = await Category.find({ firebaseUid: "user_alice_123" });
+      assert.equal(cats.length, 2);
+      assert.deepEqual(cats.map((c) => c.name).sort(), ["Groceries", "Utilities"]);
+
+      const anoms = await Anomaly.find({ firebaseUid: "user_alice_123" });
+      assert.equal(anoms.length, 1);
+      assert.equal(anoms[0].description, "Bulk Feast");
     });
   });
 });

@@ -16,25 +16,27 @@ import {
 
 // ============================================================
 // 1. FIREBASE CONFIGURATION
+// Project: Expense-guard | Web App: expense-guard-app
 // Replace these placeholders with your actual Firebase Web App credentials
-// Obtained from: Firebase Console -> Project Settings -> General -> Your apps -> Web app
+// Obtained from: Firebase Console -> Project Settings -> General -> Your apps -> expense-guard-app
 // ============================================================
 const firebaseConfig = {
-  apiKey: "AIzaSyBAE0qJOKmATd-lIxXwem_RpJzRVo-iM68",
-  authDomain: "expenseguard-25.firebaseapp.com",
-  projectId: "expenseguard-25",
-  storageBucket: "expenseguard-25.firebasestorage.app",
-  messagingSenderId: "306379271607",
-  appId: "1:306379271607:web:fc2f0ff467184fb02c0c32",
-  measurementId: "G-2X9ZYDXTS7"
+  apiKey: "AIzaSyAn6fpk-oiM0fhEj3pXMjufupEXWc9L0AU",
+  authDomain: "expense-guard-ba97e.firebaseapp.com",
+  projectId: "expense-guard-ba97e",
+  storageBucket: "expense-guard-ba97e.firebasestorage.app",
+  messagingSenderId: "440010561874",
+  appId: "1:440010561874:web:b07c58eb5f43f3550d428b"
 };
 
 // Check if credentials are still placeholder
 const isConfigured =
-  firebaseConfig.apiKey &&
+  Boolean(firebaseConfig.apiKey) &&
   !firebaseConfig.apiKey.includes("YOUR_FIREBASE") &&
-  firebaseConfig.projectId &&
-  !firebaseConfig.projectId.includes("YOUR_FIREBASE");
+  Boolean(firebaseConfig.projectId) &&
+  !firebaseConfig.projectId.includes("YOUR_FIREBASE") &&
+  Boolean(firebaseConfig.appId) &&
+  !firebaseConfig.appId.includes("YOUR_FIREBASE");
 
 let app = null;
 let auth = null;
@@ -79,7 +81,7 @@ if (isConfigured) {
             if (typeof window.renderCategories === "function") window.renderCategories();
             if (typeof window.renderBudgets === "function") window.renderBudgets();
             if (typeof window.renderReports === "function") window.renderReports();
-          }).catch(() => {});
+          }).catch(() => { });
         }
       } else {
         localStorage.removeItem("expenseGuardCurrentUser");
@@ -247,7 +249,7 @@ const ExpenseGuardAuth = {
    * Subscribe to auth state changes
    */
   onAuthStateChange(callback) {
-    if (typeof callback !== "function") return () => {};
+    if (typeof callback !== "function") return () => { };
     authListeners.push(callback);
 
     if (authStateResolved) {

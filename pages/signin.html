@@ -151,15 +151,15 @@
         // 1. Admin shortcut
         const adminBtn = document.getElementById("adminAccessBtn");
         if (adminBtn) {
-          adminBtn.addEventListener("click", function (e) {
+          adminBtn.addEventListener("click", async function (e) {
             e.preventDefault();
-            const password = prompt("Enter Admin Password:");
-            if (password === null) return;
-            if (password.trim() === "admin123") {
-              sessionStorage.setItem("expenseGuardAdminAuth", "true");
-              window.location.href = "admin.html";
+            if (typeof window.requestAdminAccess === "function") {
+              const granted = await window.requestAdminAccess();
+              if (granted) {
+                window.location.href = "admin.html";
+              }
             } else {
-              alert("Access Denied.");
+              alert("Admin access module unavailable.");
             }
           });
         }

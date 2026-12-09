@@ -16,7 +16,7 @@ document.addEventListener("DOMContentLoaded", function () {
   const name =
     currentUser?.name ||
     localStorage.getItem("expenseGuardSetting_name") ||
-    "Muskan Kapahi";
+    "User";
   const email =
     currentUser?.email ||
     localStorage.getItem("expenseGuardSetting_email") ||
@@ -128,7 +128,7 @@ document.addEventListener("DOMContentLoaded", function () {
   if (saveAccountBtn) {
     saveAccountBtn.onclick = () => {
       const n =
-        (setNameInput ? setNameInput.value.trim() : "") || "Muskan Kapahi";
+        (setNameInput ? setNameInput.value.trim() : "") || "User";
       const e = setEmailInput ? setEmailInput.value.trim() : "";
 
       localStorage.setItem("expenseGuardSetting_name", n);
@@ -152,9 +152,13 @@ document.addEventListener("DOMContentLoaded", function () {
             email: e || users[idx].email,
           };
           localStorage.setItem("expenseGuardUsers", JSON.stringify(users));
+          const sessionUser =
+            typeof sanitizeUserForSession === "function"
+              ? sanitizeUserForSession(users[idx])
+              : { name: users[idx].name, email: users[idx].email, createdAt: users[idx].createdAt };
           localStorage.setItem(
             "expenseGuardCurrentUser",
-            JSON.stringify(users[idx]),
+            JSON.stringify(sessionUser),
           );
         }
       }

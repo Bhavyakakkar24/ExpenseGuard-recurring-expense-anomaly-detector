@@ -4,28 +4,15 @@ const Category = require("../models/Category");
 const Transaction = require("../models/Transaction");
 const { verifyFirebaseToken } = require("../middleware/verifyFirebaseToken");
 const { broadcastToUser } = require("../utils/realtime");
+const {
+  DEFAULT_CATEGORY_METADATA,
+  ensureUserCategories,
+} = require("../utils/categorySync");
 
 const router = express.Router();
 
 // Protect all category routes with Firebase Authentication
 router.use(verifyFirebaseToken);
-
-// Predefined defaults for icons and theme colors
-const DEFAULT_CATEGORY_METADATA = {
-  Food: { icon: "🍜", color: "#f6a623" },
-  Dining: { icon: "🍜", color: "#f6a623" },
-  Groceries: { icon: "🛒", color: "#8fd14f" },
-  Transport: { icon: "🚕", color: "#35b7ff" },
-  Shopping: { icon: "🛍️", color: "#ef6b9b" },
-  Utilities: { icon: "💡", color: "#32d9c1" },
-  Rent: { icon: "🏠", color: "#3f7ff4" },
-  "Mobile / Internet": { icon: "📱", color: "#32d9c1" },
-  Entertainment: { icon: "🎬", color: "#9b7cff" },
-  Healthcare: { icon: "💊", color: "#ef4444" },
-  Education: { icon: "📚", color: "#8b5cf6" },
-  Subscriptions: { icon: "💳", color: "#06b6d4" },
-  Other: { icon: "✨", color: "#7c8ca5" },
-};
 
 function escapeRegex(text) {
   return text.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, "\\$&");
@@ -172,17 +159,14 @@ async function handleInitOrSync(req, res, next) {
       firebaseUid: req.user.uid,
     });
 
-    // 2. Fetch existing user categories
-    const existingCategories = await Category.find({
+    // 2. Check existing user categories count (for empty-account starter fallback)
+    const existingCount = await Category.countDocuments({
       firebaseUid: req.user.uid,
     });
-    const existingNamesLower = new Set(
-      existingCategories.map((c) => c.name.toLowerCase().trim())
-    );
 
     // Merge candidates: distinct transaction categories + baseline categories if totally empty
     const candidates = new Set(distinctCategories.map((c) => String(c).trim()).filter(Boolean));
-    if (candidates.size === 0 && existingCategories.length === 0) {
+    if (candidates.size === 0 && existingCount === 0) {
       // Add standard starters if user has neither transactions nor categories
       [
         "Food",
@@ -198,22 +182,7 @@ async function handleInitOrSync(req, res, next) {
       ].forEach((c) => candidates.add(c));
     }
 
-    const created = [];
-    for (const name of candidates) {
-      if (!existingNamesLower.has(name.toLowerCase())) {
-        const meta = DEFAULT_CATEGORY_METADATA[name] || {};
-        const doc = await Category.create({
-          firebaseUid: req.user.uid,
-          name: name,
-          icon: meta.icon || "✨",
-          color: meta.color || "#3f7ff4",
-          description: `Expenses related to ${name}`,
-          monthlyLimit: 0,
-        });
-        existingNamesLower.add(name.toLowerCase());
-        created.push(doc.toJSON());
-      }
-    }
+    const created = await ensureUserCategories(req.user.uid, Array.from(candidates));
 
     const allCategories = await Category.find({ firebaseUid: req.user.uid })
       .sort({ name: 1 })

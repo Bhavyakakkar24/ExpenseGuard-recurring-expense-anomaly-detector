@@ -1,12 +1,37 @@
-﻿node_modules/
+# Dependencies
+node_modules/
 **/node_modules/
 
+# Environment variables (never commit real secrets)
 .env
 .env.*
+.env.local
+.env.*.local
 !.env.example
 
+# Firebase service accounts, private keys, and certificates
 serviceAccountKey.json
 **/serviceAccountKey.json
+*serviceAccount*.json
+*service-account*.json
+*firebase-adminsdk*.json
+server/config/
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
 
+# Build, test, and runtime artifacts
+dist/
+**/dist/
+build/
+**/build/
+.vite/
+**/.vite/
+coverage/
+*.log
+
+# Local backup/scratch artifacts
 ce2-transfer-backup/
 stash-files.txt

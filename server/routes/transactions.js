@@ -1,10 +1,12 @@
 const express = require("express");
 const mongoose = require("mongoose");
 const Transaction = require("../models/Transaction");
-const { verifyFirebaseToken } = require("../middleware/verifyFirebaseToken");
+const Anomaly = require("../models/Anomaly");
+const { verifyFirebaseToken, verifyRawToken } = require("../middleware/verifyFirebaseToken");
 const { registerClient, broadcastToUser } = require("../utils/realtime");
 const { computeAnomalyMetadata, findAnomalies } = require("../utils/anomalyDetector");
-const admin = require("firebase-admin");
+const { ensureUserCategories } = require("../utils/categorySync");
+const { syncUserAnomalies } = require("../utils/anomalySync");
 
 const router = express.Router();
 
@@ -72,10 +74,10 @@ function validateTransactionPayload(body) {
 // ============================================================
 router.get("/stream", async (req, res) => {
   // Extract token from query or Authorization header
-  let token = req.query.token;
+  let token = typeof req.query.token === "string" ? req.query.token.trim() : "";
   const authHeader = req.headers.authorization;
   if (!token && authHeader && authHeader.startsWith("Bearer ")) {
-    token = authHeader.split("Bearer ")[1].trim();
+    token = authHeader.slice("Bearer ".length).trim();
   }
 
   if (!token) {
@@ -83,17 +85,14 @@ router.get("/stream", async (req, res) => {
   }
 
   let uid = null;
-
-  // Support test mock tokens
-  if (process.env.NODE_ENV === "test" && token.startsWith("test-token-")) {
-    uid = token.replace("test-token-", "");
-  } else {
-    try {
-      const decoded = await admin.auth().verifyIdToken(token);
-      uid = decoded.uid;
-    } catch (err) {
-      return res.status(401).json({ success: false, error: "Invalid stream token." });
-    }
+  try {
+    const user = await verifyRawToken(token);
+    uid = user.uid;
+  } catch (err) {
+    return res.status(err.status || 401).json({
+      success: false,
+      error: err.message || "Invalid stream token.",
+    });
   }
 
   // Setup SSE headers
@@ -197,6 +196,8 @@ router.post("/", async (req, res, next) => {
     }
 
     const newTransaction = await Transaction.create(transactionData);
+    await ensureUserCategories(req.user.uid, [transactionData.category]);
+    await syncUserAnomalies(req.user.uid);
     const jsonResult = newTransaction.toJSON();
 
     // Broadcast SSE to other open sessions of this user
@@ -282,6 +283,9 @@ router.post("/batch", async (req, res, next) => {
     }
 
     const inserted = await Transaction.insertMany(docsToInsert);
+    const batchCategories = [...new Set(docsToInsert.map((doc) => doc.category))];
+    await ensureUserCategories(req.user.uid, batchCategories);
+    await syncUserAnomalies(req.user.uid);
 
     // Broadcast SSE
     broadcastToUser(req.user.uid, {
@@ -465,6 +469,9 @@ router.put("/:id", async (req, res, next) => {
       });
     }
 
+    await ensureUserCategories(req.user.uid, [transaction.category]);
+    await syncUserAnomalies(req.user.uid);
+
     const jsonResult = transaction.toJSON();
 
     // Broadcast SSE
@@ -510,6 +517,12 @@ router.delete("/:id", async (req, res, next) => {
         error: "Transaction not found or you are not authorized to delete it",
       });
     }
+
+    // Clean up any linked anomaly record for this deleted transaction
+    await Anomaly.deleteMany({
+      firebaseUid: req.user.uid,
+      transactionId: deleted._id,
+    });
 
     // Broadcast SSE
     broadcastToUser(req.user.uid, {

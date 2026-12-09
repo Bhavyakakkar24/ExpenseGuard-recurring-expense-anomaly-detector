@@ -258,9 +258,9 @@
           <div>
             <span class="modal-label"> EXPENSEGUARD </span>
 
-            <h2>Add Transaction</h2>
+            <h2 id="transactionModalTitle">Add Transaction</h2>
 
-            <p>Add a new expense to your account.</p>
+            <p id="transactionModalSubtitle">Add a new expense to your account.</p>
           </div>
 
           <button type="button" class="modal-close" id="closeModalButton">
@@ -271,6 +271,7 @@
         <!-- FORM -->
 
         <form id="transactionModalForm">
+          <input type="hidden" id="modalTransactionId" value="" />
           <!-- DATE -->
 
           <div class="form-group">
@@ -348,7 +349,7 @@
               Cancel
             </button>
 
-            <button type="submit" class="add-btn">Add Transaction</button>
+            <button type="submit" class="add-btn" id="transactionModalSubmitBtn">Add Transaction</button>
           </div>
         </form>
       </div>
@@ -413,6 +414,9 @@
 
         <!-- FOOTER BUTTONS -->
         <div class="modal-footer">
+          <button type="button" class="view-btn" id="detailModalEditBtn">
+            ✏️ Edit Transaction
+          </button>
           <button type="button" class="delete-btn modal-delete-btn" id="detailModalDeleteBtn">
             🗑 Delete Transaction
           </button>

@@ -8,6 +8,8 @@ require("dotenv").config({
 });
 
 const express = require("express");
+const dns = require("dns");
+const net = require("net");
 const mongoose = require("mongoose");
 const cors = require("cors");
 const path = require("path");
@@ -23,34 +25,53 @@ const NODE_ENV = process.env.NODE_ENV || "development";
 // ============================================================
 // CORS CONFIGURATION
 // ============================================================
-const allowedOrigins = process.env.CLIENT_ORIGIN
-  ? process.env.CLIENT_ORIGIN.split(",").map((s) => s.trim())
-  : [
-      "http://localhost:5000",
-      "http://127.0.0.1:5000",
-      "http://localhost:5500",
-      "http://127.0.0.1:5500",
-      "http://localhost:8000",
-      "http://127.0.0.1:8000",
-      "http://localhost:3000",
-    ];
+const envOrigins = process.env.CLIENT_ORIGIN
+  ? process.env.CLIENT_ORIGIN.split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+  : [];
+
+const devDefaultOrigins = [
+  "http://localhost:5000",
+  "http://127.0.0.1:5000",
+  "http://localhost:5500",
+  "http://127.0.0.1:5500",
+  "http://localhost:8000",
+  "http://127.0.0.1:8000",
+  "http://localhost:3000",
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+];
+
+const allowedOrigins =
+  NODE_ENV === "production"
+    ? envOrigins
+    : Array.from(new Set([...envOrigins, ...devDefaultOrigins]));
+
+function isLocalhostOrigin(origin) {
+  return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+}
 
 app.use(
   cors({
     origin: function (origin, callback) {
-      // Allow requests with no origin (like mobile apps, curl, or same-origin static files)
+      // Allow requests with no Origin header (curl, Supertest, same-origin navigation)
       if (!origin) return callback(null, true);
-      if (
-        allowedOrigins.indexOf(origin) !== -1 ||
-        origin.startsWith("http://localhost:") ||
-        origin.startsWith("http://127.0.0.1:")
-      ) {
+
+      if (allowedOrigins.includes(origin)) {
         return callback(null, true);
       }
-      return callback(null, true); // Permissive in dev, logged in production
+
+      if (NODE_ENV !== "production" && isLocalhostOrigin(origin)) {
+        return callback(null, true);
+      }
+
+      const corsError = new Error("CORS policy: Origin not allowed");
+      corsError.status = 403;
+      return callback(corsError, false);
     },
     credentials: true,
-    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"],
   })
 );
@@ -181,14 +202,82 @@ app.use((err, req, res, next) => {
 // ============================================================
 let server = null;
 
+function isValidDnsServerEntry(entry) {
+  const bracketed = /^\[([^\]]+)\](?::(\d+))?$/.exec(entry);
+  if (bracketed) {
+    const port = bracketed[2] ? Number(bracketed[2]) : null;
+    return net.isIPv6(bracketed[1]) && (port === null || (port >= 1 && port <= 65535));
+  }
+
+  if (net.isIP(entry) !== 0) return true;
+
+  const ipv4Port = /^([^:]+):(\d+)$/.exec(entry);
+  if (ipv4Port) {
+    const port = Number(ipv4Port[2]);
+    return net.isIPv4(ipv4Port[1]) && port >= 1 && port <= 65535;
+  }
+
+  return false;
+}
+
+/**
+ * Optionally configure custom DNS servers for mongodb+srv:// lookups when
+ * MONGODB_DNS_SERVERS is explicitly provided (comma-separated IPs).
+ */
+function configureMongoDns(mongoUri) {
+  const rawServers = process.env.MONGODB_DNS_SERVERS;
+  if (rawServers === undefined) return;
+
+  const trimmedRaw = rawServers.trim();
+  if (!trimmedRaw) {
+    console.warn(
+      "⚠ MONGODB_DNS_SERVERS is set but empty; keeping system default DNS servers."
+    );
+    return;
+  }
+
+  if (!mongoUri.startsWith("mongodb+srv://")) {
+    return;
+  }
+
+  const servers = trimmedRaw
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+
+  if (servers.length === 0) {
+    console.warn(
+      "⚠ MONGODB_DNS_SERVERS contains no valid entries; keeping system default DNS servers."
+    );
+    return;
+  }
+
+  const invalidEntries = servers.filter((entry) => !isValidDnsServerEntry(entry));
+  if (invalidEntries.length > 0) {
+    console.error(
+      `⚠ Invalid MONGODB_DNS_SERVERS entry (${invalidEntries.join(", ")}); expected comma-separated IPv4/IPv6 addresses. Keeping system default DNS servers.`
+    );
+    return;
+  }
+
+  try {
+    dns.setServers(servers);
+    console.log(
+      `✓ Configured custom DNS servers for MongoDB SRV lookup (${servers.join(", ")}).`
+    );
+  } catch (dnsError) {
+    console.error("⚠ Failed to apply MONGODB_DNS_SERVERS:", dnsError.message);
+  }
+}
+
 async function startServer() {
   const mongoUri = process.env.MONGODB_URI;
 
   if (mongoUri && !mongoUri.includes("YOUR_DB_USER")) {
     try {
       console.log("Connecting to MongoDB Atlas...");
-      
-await mongoose.connect(mongoUri, {
+      configureMongoDns(mongoUri);
+      await mongoose.connect(mongoUri, {
   family: 4,
   serverSelectionTimeoutMS: 10000,
 });

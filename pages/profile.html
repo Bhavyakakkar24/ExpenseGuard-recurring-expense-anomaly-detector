@@ -138,7 +138,11 @@
         if (e) e.value = user.email || "";
 
         async function paint() {
-          const fbUser = window.getFirebaseCurrentUser ? window.getFirebaseCurrentUser() : null;
+          const fbUser =
+            window.ExpenseGuardAuth &&
+            typeof window.ExpenseGuardAuth.getCurrentUser === "function"
+              ? window.ExpenseGuardAuth.getCurrentUser()
+              : null;
           if (fbUser) {
             user = {
               name: fbUser.displayName || user.name || "My Account",
@@ -155,7 +159,11 @@
           if (pEmail) pEmail.textContent = user.email || "Not signed in";
           if (pInitials) {
             if (user.photoURL) {
-              pInitials.innerHTML = `<img src="${user.photoURL}" alt="${user.name}" style="width:100%; height:100%; border-radius:50%; object-fit:cover;">`;
+              const safeAlt =
+                typeof escapeHTML === "function"
+                  ? escapeHTML(user.name || "User")
+                  : "User";
+              pInitials.innerHTML = `<img src="${user.photoURL}" alt="${safeAlt}" style="width:100%; height:100%; border-radius:50%; object-fit:cover;">`;
             } else {
               pInitials.textContent = getUserInitials(user.name);
             }
@@ -179,10 +187,20 @@
           }
         }
 
+        if (
+          window.ExpenseGuardAuth &&
+          typeof window.ExpenseGuardAuth.waitForAuth === "function"
+        ) {
+          await window.ExpenseGuardAuth.waitForAuth();
+        }
+
         await paint();
 
-        if (window.onFirebaseAuthChange) {
-          window.onFirebaseAuthChange(async () => {
+        if (
+          window.ExpenseGuardAuth &&
+          typeof window.ExpenseGuardAuth.onAuthStateChange === "function"
+        ) {
+          window.ExpenseGuardAuth.onAuthStateChange(async () => {
             await paint();
           });
         }
@@ -192,9 +210,13 @@
           form.addEventListener("submit", function (ev) {
             ev.preventDefault();
             user = { ...user, name: n.value.trim(), email: e.value.trim() };
+            const sessionUser =
+              typeof window.sanitizeUserForSession === "function"
+                ? window.sanitizeUserForSession(user)
+                : user;
             localStorage.setItem(
               "expenseGuardCurrentUser",
-              JSON.stringify(user),
+              JSON.stringify(sessionUser),
             );
             localStorage.setItem("expenseGuardLoggedIn", "true");
             paint();

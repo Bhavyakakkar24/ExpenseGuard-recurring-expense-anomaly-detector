@@ -279,15 +279,23 @@
                             <button
                                 type="button"
                                 class="view-btn"
-                                data-id="${transaction.id}"
+                                data-id="${escapeHTML(transaction.id || transaction._id || "")}"
                                 title="View details"
                             >
                                 View
                             </button>
                             <button
                                 type="button"
+                                class="view-btn edit-btn"
+                                data-id="${escapeHTML(transaction.id || transaction._id || "")}"
+                                title="Edit transaction"
+                            >
+                                Edit
+                            </button>
+                            <button
+                                type="button"
                                 class="delete-btn table-delete-btn"
-                                data-id="${transaction.id}"
+                                data-id="${escapeHTML(transaction.id || transaction._id || "")}"
                                 title="Delete transaction"
                             >
                                 🗑 Delete
@@ -304,7 +312,7 @@
     // View buttons
     // -----------------------------------------------
 
-    const viewButtons = tableBody.querySelectorAll(".view-btn");
+    const viewButtons = tableBody.querySelectorAll(".view-btn:not(.edit-btn)");
 
     viewButtons.forEach(function (button) {
       button.addEventListener("click", function (event) {
@@ -312,6 +320,21 @@
         const id = this.dataset.id;
 
         viewTransaction(id);
+      });
+    });
+
+    // -----------------------------------------------
+    // Edit buttons
+    // -----------------------------------------------
+
+    const editButtons = tableBody.querySelectorAll(".edit-btn");
+
+    editButtons.forEach(function (button) {
+      button.addEventListener("click", function (event) {
+        event.stopPropagation();
+        const id = this.dataset.id;
+
+        openEditTransaction(id);
       });
     });
 
@@ -342,7 +365,7 @@
   // ========================================================
 
   async function deleteTransaction(transactionId) {
-    if (transactionId == null) {
+    if (transactionId == null || String(transactionId).trim() === "") {
       return;
     }
 
@@ -357,20 +380,42 @@
       }
     }
 
-    if (window.ExpenseGuardAPI && typeof window.ExpenseGuardAPI.deleteTransaction === "function") {
+    if (window.ExpenseGuardAuth && typeof window.ExpenseGuardAuth.waitForAuth === "function") {
       try {
-        await window.ExpenseGuardAPI.deleteTransaction(transactionId);
-      } catch (err) {
-        console.warn("API deleteTransaction error:", err.message);
-      }
+        await window.ExpenseGuardAuth.waitForAuth();
+      } catch (e) {}
     }
 
-    if (typeof window.fetchTransactions === "function") {
+    const isAuthUser = Boolean(
+      window.ExpenseGuardAuth &&
+      typeof window.ExpenseGuardAuth.getCurrentUser === "function" &&
+      window.ExpenseGuardAuth.getCurrentUser()
+    );
+
+    if (window.ExpenseGuardAPI && typeof window.ExpenseGuardAPI.deleteTransaction === "function") {
+      try {
+        const res = await window.ExpenseGuardAPI.deleteTransaction(transactionId);
+        if (res && res.success === false) {
+          throw new Error(res.error || "Failed to delete transaction from database.");
+        }
+      } catch (err) {
+        console.error("API deleteTransaction error:", err.message);
+        if (isAuthUser) {
+          alert("Could not delete transaction from database: " + (err.message || "Network or authorization error."));
+          return;
+        }
+      }
+    } else if (isAuthUser) {
+      alert("API client unavailable. Transaction was not deleted from database.");
+      return;
+    }
+
+    if (isAuthUser && typeof window.fetchTransactions === "function") {
       await window.fetchTransactions(true);
     } else {
       const transactions = getTransactions();
       const updatedTransactions = transactions.filter(function (transaction) {
-        return String(transaction.id) !== String(transactionId);
+        return String(transaction.id || transaction._id) !== String(transactionId);
       });
       saveTransactions(updatedTransactions);
     }
@@ -530,7 +575,7 @@
     const analyzed = analyzeTransactions(transactions);
 
     const transaction = analyzed.find(function (item) {
-      return String(item.id) === String(id);
+      return String(item.id || item._id) === String(id);
     });
 
     if (!transaction) {
@@ -543,8 +588,26 @@
   }
 
   // ========================================================
-  // OPEN ADD TRANSACTION MODAL
+  // OPEN ADD / EDIT TRANSACTION MODAL
   // ========================================================
+
+  let editingTransactionId = null;
+
+  function setTransactionModalMode(mode) {
+    const titleEl = document.getElementById("transactionModalTitle");
+    const subtitleEl = document.getElementById("transactionModalSubtitle");
+    const submitBtn = document.getElementById("transactionModalSubmitBtn");
+
+    if (mode === "edit") {
+      if (titleEl) titleEl.textContent = "Edit Transaction";
+      if (subtitleEl) subtitleEl.textContent = "Update the selected expense details.";
+      if (submitBtn) submitBtn.textContent = "Save Changes";
+    } else {
+      if (titleEl) titleEl.textContent = "Add Transaction";
+      if (subtitleEl) subtitleEl.textContent = "Add a new expense to your account.";
+      if (submitBtn) submitBtn.textContent = "Add Transaction";
+    }
+  }
 
   function openAddTransaction() {
     console.log("Add Transaction button clicked.");
@@ -557,6 +620,15 @@
       return;
     }
 
+    editingTransactionId = null;
+    const idInput = document.getElementById("modalTransactionId");
+    if (idInput) idInput.value = "";
+
+    const form = document.getElementById("transactionModalForm");
+    if (form) form.reset();
+
+    setTransactionModalMode("add");
+
     modal.classList.add("show");
 
     const dateInput = document.getElementById("modalTransactionDate");
@@ -567,6 +639,56 @@
       dateInput.value = today;
     }
   }
+
+  function openEditTransaction(transactionId) {
+    const transactions = getTransactions();
+    const transaction = transactions.find(function (item) {
+      return String(item.id || item._id) === String(transactionId);
+    });
+
+    if (!transaction) {
+      alert("Transaction not found.");
+      return;
+    }
+
+    const modal = document.getElementById("transactionModal");
+    if (!modal) {
+      console.error("Transaction modal not found.");
+      return;
+    }
+
+    editingTransactionId = String(transaction.id || transaction._id);
+
+    const idInput = document.getElementById("modalTransactionId");
+    const dateInput = document.getElementById("modalTransactionDate");
+    const categoryInput = document.getElementById("modalTransactionCategory");
+    const descriptionInput = document.getElementById("modalTransactionDescription");
+    const amountInput = document.getElementById("modalTransactionAmount");
+
+    if (idInput) idInput.value = editingTransactionId;
+    if (dateInput) dateInput.value = transaction.date || "";
+    if (descriptionInput) descriptionInput.value = transaction.description || "";
+    if (amountInput) amountInput.value = Number(transaction.amount || 0);
+
+    if (categoryInput) {
+      const catVal = transaction.category || "Other";
+      const hasOption = Array.from(categoryInput.options).some(
+        (opt) => opt.value === catVal
+      );
+      if (!hasOption) {
+        const opt = document.createElement("option");
+        opt.value = catVal;
+        opt.textContent = catVal;
+        categoryInput.appendChild(opt);
+      }
+      categoryInput.value = catVal;
+    }
+
+    setTransactionModalMode("edit");
+    modal.classList.add("show");
+  }
+
+  window.openEditTransaction = openEditTransaction;
 
   // ========================================================
   // CLOSE MODAL
@@ -579,12 +701,15 @@
       return;
     }
 
+    editingTransactionId = null;
+    const idInput = document.getElementById("modalTransactionId");
+    if (idInput) idInput.value = "";
     modal.classList.remove("show");
   }
 
   let isModalSubmitting = false;
 
-  async function addTransaction(event) {
+  async function saveTransaction(event) {
     if (event) event.preventDefault();
 
     if (isModalSubmitting) return;
@@ -594,6 +719,10 @@
     // -----------------------------------------------
     // Get form values
     // -----------------------------------------------
+
+    const idInput = document.getElementById("modalTransactionId");
+    const targetId = editingTransactionId || (idInput ? idInput.value.trim() : "");
+    const isEditMode = Boolean(targetId);
 
     const dateInput = document.getElementById("modalTransactionDate");
     const categoryInput = document.getElementById("modalTransactionCategory");
@@ -637,36 +766,68 @@
     }
 
     const submitBtn =
+      document.getElementById("transactionModalSubmitBtn") ||
       event?.target?.querySelector('button[type="submit"]') ||
       document.querySelector('#transactionModalForm button[type="submit"]');
 
     isModalSubmitting = true;
     if (submitBtn) {
       submitBtn.disabled = true;
-      submitBtn.textContent = "Saving...";
+      submitBtn.textContent = isEditMode ? "Updating..." : "Saving...";
     }
 
     try {
-      if (window.ExpenseGuardAPI && typeof window.ExpenseGuardAPI.createTransaction === "function") {
-        await window.ExpenseGuardAPI.createTransaction({
+      if (isEditMode) {
+        const updates = {
           date: date,
           category: category,
           description: description,
           amount: amount,
-        });
-        if (typeof window.fetchTransactions === "function") {
-          await window.fetchTransactions(true);
+        };
+
+        if (
+          window.ExpenseGuardAPI &&
+          typeof window.ExpenseGuardAPI.updateTransaction === "function"
+        ) {
+          await window.ExpenseGuardAPI.updateTransaction(targetId, updates);
+          if (typeof window.fetchTransactions === "function") {
+            await window.fetchTransactions(true);
+          }
+        } else {
+          const transactions = getTransactions();
+          const updatedList = transactions.map(function (tx) {
+            if (String(tx.id || tx._id) === String(targetId)) {
+              return { ...tx, ...updates };
+            }
+            return tx;
+          });
+          saveTransactions(updatedList);
         }
       } else {
-        const transactions = getTransactions();
-        transactions.unshift({
-          id: Date.now(),
-          date: date,
-          category: category,
-          description: description,
-          amount: amount,
-        });
-        saveTransactions(transactions);
+        if (
+          window.ExpenseGuardAPI &&
+          typeof window.ExpenseGuardAPI.createTransaction === "function"
+        ) {
+          await window.ExpenseGuardAPI.createTransaction({
+            date: date,
+            category: category,
+            description: description,
+            amount: amount,
+          });
+          if (typeof window.fetchTransactions === "function") {
+            await window.fetchTransactions(true);
+          }
+        } else {
+          const transactions = getTransactions();
+          transactions.unshift({
+            id: Date.now(),
+            date: date,
+            category: category,
+            description: description,
+            amount: amount,
+          });
+          saveTransactions(transactions);
+        }
       }
 
       const form = document.getElementById("transactionModalForm");
@@ -676,14 +837,20 @@
 
       closeAddTransaction();
       await renderTransactions();
-      if (typeof window.toast === "function") window.toast("Transaction added to database!");
+      if (typeof window.toast === "function") {
+        window.toast(
+          isEditMode
+            ? "Transaction updated!"
+            : "Transaction added to database!"
+        );
+      }
     } catch (err) {
       alert("Error saving transaction: " + (err.message || "Network error"));
     } finally {
       isModalSubmitting = false;
       if (submitBtn) {
         submitBtn.disabled = false;
-        submitBtn.textContent = "Add Transaction";
+        submitBtn.textContent = editingTransactionId ? "Save Changes" : "Add Transaction";
       }
     }
   }
@@ -948,7 +1115,7 @@
     const modalForm = document.getElementById("transactionModalForm");
 
     if (modalForm) {
-      modalForm.addEventListener("submit", addTransaction);
+      modalForm.addEventListener("submit", saveTransaction);
     }
 
     // -----------------------------------------------
@@ -982,6 +1149,18 @@
       cancelDetailBtn.addEventListener("click", function (event) {
         event.preventDefault();
         closeDetailModal();
+      });
+    }
+
+    const detailEditBtn = document.getElementById("detailModalEditBtn");
+    if (detailEditBtn) {
+      detailEditBtn.addEventListener("click", function (event) {
+        event.preventDefault();
+        if (currentDetailTransactionId != null) {
+          const targetId = currentDetailTransactionId;
+          closeDetailModal();
+          openEditTransaction(targetId);
+        }
       });
     }
 
