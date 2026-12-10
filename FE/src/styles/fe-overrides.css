@@ -1,0 +1,117 @@
+/* Minimal React FE helpers preserving CE1 dark navy & light-mode design */
+.fe-toast {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 9999;
+  background: #122a4d;
+  color: #eef6ff;
+  border: 1px solid #3b74db;
+  border-radius: 12px;
+  padding: 12px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+}
+
+.fe-toast.error {
+  background: #3b1420;
+  border-color: #ef4444;
+  color: #fecaca;
+}
+
+.fe-status-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  margin-bottom: 16px;
+  font-size: 13px;
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.38);
+  color: #fecaca;
+}
+
+.fe-status-banner.info {
+  background: rgba(59, 130, 246, 0.14);
+  border-color: rgba(59, 130, 246, 0.38);
+  color: #bfdbfe;
+}
+
+.fe-sse-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid #244365;
+  background: #0e203a;
+  color: #91a6bf;
+}
+
+.fe-sse-pill.connected {
+  color: #4ade80;
+  border-color: rgba(74, 222, 128, 0.35);
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.fe-auth-loading {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: #91a6bf;
+  background: var(--bg, #08152b);
+}
+
+/* Override CE1 style.css display:none for React-controlled modals */
+.transaction-modal.show {
+  display: flex !important;
+}
+
+.fe-breakdown-pre {
+  background: #09172a;
+  border: 1px solid #1d3c63;
+  border-radius: 12px;
+  padding: 14px;
+  color: #dbeafe;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-x: auto;
+  margin: 12px 0;
+}
+
+.fe-inline-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Light theme adjustments for FE additions */
+html[data-theme="light"] .fe-toast {
+  background: #ffffff;
+  color: #0f172a;
+}
+
+html[data-theme="light"] .fe-breakdown-pre {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+
+html[data-theme="light"] .fe-sse-pill {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #475569;
+}
+
+.profile-name {
+  color: var(--text, #eef6ff);
+}
