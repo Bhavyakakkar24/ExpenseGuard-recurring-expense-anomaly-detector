@@ -267,7 +267,7 @@ document.addEventListener("DOMContentLoaded", () => {
           <div>
             <h3>${t.risk === "high" ? "🚨 High-risk" : "⚠ Medium-risk"} · ${escapeHTML(t.category)}</h3>
             <p>${escapeHTML(t.description || "Untitled expense")}</p>
-            <div style="display: flex; align-items: center; gap: 8px; margin-top: 8px;">
+            <div class="anomaly-card-badges">
               <span class="risk-badge ${t.risk}">${t.risk.toUpperCase()} RISK</span>
               <span class="anomaly-db-badge">MongoDB Atlas</span>
               <span class="status-badge ${status}">${status}</span>

@@ -122,6 +122,8 @@
               <h2>⚠ Detected anomalies</h2>
               <p>Filter the transactions that need your attention.</p>
             </div>
+          </div>
+
           <!-- Live Feedback Notification Banner -->
           <div id="anomalyAlert" class="anomaly-alert" style="display: none;" role="alert">
             <span id="anomalyAlertMsg"></span>
@@ -133,9 +135,11 @@
               id="anomalySearch"
               placeholder="Search description or category..."
             />
-            <button class="filter-btn active" data-risk="all">All</button>
-            <button class="filter-btn" data-risk="high">High</button>
-            <button class="filter-btn" data-risk="medium">Medium</button>
+            <div class="anomaly-severity-group" role="group" aria-label="Filter by risk severity">
+              <button class="filter-btn active" data-risk="all">All</button>
+              <button class="filter-btn" data-risk="high">High</button>
+              <button class="filter-btn" data-risk="medium">Medium</button>
+            </div>
             <select id="anomalyStatusFilter" title="Filter by review status">
               <option value="all">All Status</option>
               <option value="new">New</option>
@@ -147,12 +151,14 @@
               <option value="zscore">Highest z-score</option>
               <option value="recent">Most recent</option>
             </select>
-            <button type="button" class="sync-anomalies-btn" id="syncAnomaliesBtn" title="Run detection and synchronize anomalies to MongoDB Atlas">
-              ⚡ Detect &amp; Sync
-            </button>
-            <button class="demo-btn" id="demoAnomaly">
-              ＋ Add demo alert
-            </button>
+            <div class="anomaly-toolbar-actions">
+              <button type="button" class="sync-anomalies-btn" id="syncAnomaliesBtn" title="Run detection and synchronize anomalies to MongoDB Atlas">
+                ⚡ Detect &amp; Sync
+              </button>
+              <button class="demo-btn" id="demoAnomaly">
+                ＋ Add demo alert
+              </button>
+            </div>
           </div>
           <div id="anomalyList" class="detected-anomalies-list"></div>
         </section>
