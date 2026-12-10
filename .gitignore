@@ -4,18 +4,26 @@ node_modules/
 
 # Environment variables (never commit real secrets)
 .env
+**/.env
 .env.*
+**/.env.*
 .env.local
+**/.env.local
 .env.*.local
+**/.env.*.local
 !.env.example
+!**/.env.example
 
 # Firebase service accounts, private keys, and certificates
 serviceAccountKey.json
 **/serviceAccountKey.json
 *serviceAccount*.json
+**/*serviceAccount*.json
 *service-account*.json
+**/*service-account*.json
 *firebase-adminsdk*.json
-server/config/
+**/*firebase-adminsdk*.json
+**/config/serviceAccount*.json
 *.pem
 *.key
 *.p12
